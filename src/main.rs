@@ -35,7 +35,7 @@ struct Args {
     tags: Vec<String>,
 
     /// don't run cached entries
-    #[arg(long)]
+    #[arg(long, default_value = "false")]
     run_cached: bool,
 }
 
@@ -148,8 +148,8 @@ fn main() -> Result<(), YaooError> {
 
     if let Ok(stream) = TcpStream::connect(connection_addr) {
         // able to connect to the main server
-        //let _ = stream.set_write_timeout(Some(Duration::new(5, 0)));
-        //let _ = stream.set_read_timeout(Some(Duration::new(5, 0)));
+        let _ = stream.set_write_timeout(Some(Duration::new(5, 0)));
+        let _ = stream.set_read_timeout(Some(Duration::new(5, 0)));
 
         let success: bool = match write_to_stream(&stream, &req, res.clone()) {
             Ok(_) => true,
@@ -175,14 +175,14 @@ fn main() -> Result<(), YaooError> {
                 match write_to_stream(&stream, &modeled, res.clone()) {
                     Ok(_) => {
                         continue;
-                    },
+                    }
                     Err(_) => {
                         // rewrite current to file to file.
                         println!("ERROR: Stream writing failed, attempting to save last.");
                         let _ = local_save(&modeled, res.clone());
                         completed = false;
                         break;
-                    },
+                    }
                 }
             }
 
@@ -196,23 +196,8 @@ fn main() -> Result<(), YaooError> {
         }
     } else {
         // failed to connect; cache locally. processes per run
-
-        let inactive_loc = if res.inactive_file_loc.ends_with("/") {
-            res.inactive_file_loc + "cached.txt"
-        } else {
-            res.inactive_file_loc + "/cached.txt"
-        };
-
-        let mut file = File::options()
-            .append(true)
-            .create(true)
-            .open(inactive_loc)?;
-        match writeln!(&mut file, "") {
-            Ok(_) => {}
-            Err(_) => {
-                panic!("ERROR: Failed to connect & failed to write.")
-            }
-        }
+        println!("ERROR: Failed to connect initially; caching entry locally.");
+        let _ = local_save(&req, res);
     }
 
     Ok(())
@@ -258,7 +243,8 @@ fn local_save(req: &Request, set: Settings) -> Result<(), YaooError> {
     let inactive_loc = if set.inactive_file_loc.ends_with("/") {
         set.inactive_file_loc + "cached.txt"
     } else {
-        set.inactive_file_loc + "/cached.txt"
+        // TODO: Change this back once you're chillinq
+        set.inactive_file_loc + "cached.txt"
     };
 
     let mut file = File::options()
@@ -266,9 +252,15 @@ fn local_save(req: &Request, set: Settings) -> Result<(), YaooError> {
         .create(true)
         .open(inactive_loc)?;
     match writeln!(&mut file, "{}", req.to_string()) {
-        Ok(_) => {}
+        Ok(_) => {
+            println!("SUCCESS (LOCAL): Printed {} to file.", req.info);
+        }
         Err(e) => {
-            panic!("ERROR: Failed to connect & failed to write with error {}. Get a pen and paper!\n{}", e.to_string(), req.to_string());
+            panic!(
+                "ERROR: Failed to connect & failed to write with error {}. Get a pen and paper!\n{}",
+                e.to_string(),
+                req.to_string()
+            );
         }
     }
 
