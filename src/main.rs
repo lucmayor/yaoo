@@ -1,13 +1,15 @@
 use clap::Parser;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use thiserror::Error;
-use std::fs::{File, read};
+use std::fs::File;
 use std::io::{self, BufReader, prelude::*};
 use std::net::TcpStream;
+use std::num::ParseIntError;
+use std::str::FromStr;
 use std::time::Duration;
+use thiserror::Error;
 
-#[derive(Deserialize, Debug)]
+#[derive(Deserialize, Debug, Clone)]
 struct Settings {
     connect_server: String,
     inactive_file_loc: String,
@@ -49,6 +51,25 @@ struct Request {
     tags: Vec<String>,
 }
 
+impl ToString for Request {
+    fn to_string(&self) -> String {
+        let mut output_str = String::new();
+
+        output_str.push_str(&self.r#type.to_string());
+        output_str.push(';');
+        output_str.push_str(&self.info.to_owned());
+        output_str.push(';');
+        output_str.push_str(&self.timestamp.to_string());
+        output_str.push(';');
+        for i in &self.tags {
+            output_str.push_str(&i);
+            output_str.push(',');
+        }
+
+        output_str
+    }
+}
+
 #[derive(Serialize, Deserialize, Debug)]
 enum Type {
     Comment,
@@ -66,17 +87,34 @@ impl ToString for Type {
     }
 }
 
+impl FromStr for Type {
+    type Err = crate::YaooError;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        match s {
+            "t" => Ok(Type::Task),
+            "r" => Ok(Type::Reminder),
+            "c" => Ok(Type::Comment),
+            _ => Err(YaooError::Structures),
+        }
+    }
+}
+
 #[derive(Error, Debug)]
 enum YaooError {
+    #[error("Parse Int Error")]
+    ParseInt(#[from] ParseIntError),
     #[error("IO error")]
     IO(#[from] io::Error),
     #[error("Serde error")]
     Serde(#[from] serde_json::Error),
+    #[error("Structurization error")]
+    Structures,
     #[error("Generic unknown error")]
-    Unknown
+    Unknown,
 }
 
-fn main() -> std::io::Result<()> {
+fn main() -> Result<(), YaooError> {
     let cli = Args::parse();
 
     if cli.reminder && cli.task {
@@ -112,21 +150,52 @@ fn main() -> std::io::Result<()> {
         tags: cli.tags,
     };
 
-    if let Ok(mut stream) = TcpStream::connect(connection_addr) {
+    if let Ok(stream) = TcpStream::connect(connection_addr) {
         // able to connect to the main server
         let _ = stream.set_write_timeout(Some(Duration::new(5, 0)));
         let _ = stream.set_read_timeout(Some(Duration::new(5, 0)));
 
-        let success: bool = match write_to_stream(stream, req, res) {
+        let success: bool = match write_to_stream(&stream, &req, res.clone()) {
             Ok(_) => true,
             Err(_) => false,
         };
 
         if cli.run_cached && success {
-            // load cached.txt, individually write
+            // TODO: use inactive file loc from settings
+            let cached_file = File::open("cached.txt")?;
+            let buf = BufReader::new(cached_file).lines();
+
+            let mut completed: bool = true;
+            for li in buf.map_while(Result::ok) {
+                // [type];[comment];[timestamp];[tags]
+                let line_break: Vec<&str> = li.split(';').collect();
+                let modeled: Request = Request {
+                    r#type: Type::from_str(line_break[0])?,
+                    info: line_break[1].to_owned(),
+                    timestamp: i64::from_str(line_break[2])?,
+                    tags: line_break[3].split(',').map(|f| f.to_owned()).collect(),
+                };
+
+                match write_to_stream(&stream, &modeled, res.clone()) {
+                    Ok(_) => {
+                        continue;
+                    },
+                    Err(_) => {
+                        // rewrite current to file to file.
+                        println!("ERROR: Stream writing failed, attempting to save last.");
+                        let _ = local_save(&modeled, res.clone());
+                        completed = false;
+                        break;
+                    },
+                }
+            }
+
+            if completed {
+                // delete cached file
+            }
         } else {
             if !success {
-                println!("ERROR: Skipping cached run.");
+                println!("ERROR: Failed to write initially; Skipping cached run.");
             }
         }
     } else {
@@ -153,7 +222,7 @@ fn main() -> std::io::Result<()> {
     Ok(())
 }
 
-fn write_to_stream(mut stream: TcpStream, req: Request, set: Settings) -> Result<(), YaooError> {
+fn write_to_stream(mut stream: &TcpStream, req: &Request, set: Settings) -> Result<(), YaooError> {
     let request_str = serde_json::to_string(&req)?;
     let data = request_str.as_bytes();
     let stream_result = stream.write(&data);
@@ -178,10 +247,9 @@ fn write_to_stream(mut stream: TcpStream, req: Request, set: Settings) -> Result
     } else {
         Err(YaooError::Unknown)
     }
-
 }
 
-fn local_save(req: Request, set: Settings) -> Result<(), YaooError> {
+fn local_save(req: &Request, set: Settings) -> Result<(), YaooError> {
     // failed to connect; cache locally. processes per run
 
     let inactive_loc = if set.inactive_file_loc.ends_with("/") {
@@ -194,10 +262,10 @@ fn local_save(req: Request, set: Settings) -> Result<(), YaooError> {
         .append(true)
         .create(true)
         .open(inactive_loc)?;
-    match writeln!(&mut file, "") {
+    match writeln!(&mut file, "{}", req.to_string()) {
         Ok(_) => {}
-        Err(_) => {
-            panic!("ERROR: Failed to connect & failed to write.")
+        Err(e) => {
+            panic!("ERROR: Failed to connect & failed to write with error {}. Get a pen and paper!\n{}", e.to_string(), req.to_string());
         }
     }
 
