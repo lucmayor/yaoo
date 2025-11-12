@@ -1,0 +1,14 @@
+[package]
+name = "terminalreminders"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+anyhow = "1.0.100"
+chrono = "0.4.42"
+clap = { version = "4.5.51", features = ["derive"] }
+humantime = "2.3.0"
+serde = "1.0.228"
+serde_json = "1.0.145"
+sqlx = { version = "0.8.6", features = [ "sqlite" ] }
+thiserror = "2.0.17"
