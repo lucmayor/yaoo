@@ -30,16 +30,12 @@ struct Args {
     #[arg(short, long)]
     reminder: bool,
 
-    /// time to be reminded or finish by
-    #[arg(short, long)]
-    time: Option<String>,
-
     /// any additional tags
-    #[arg(short, long)]
+    #[arg(long)]
     tags: Vec<String>,
 
     /// don't run cached entries
-    #[arg(short, long)]
+    #[arg(long)]
     run_cached: bool,
 }
 
@@ -152,8 +148,8 @@ fn main() -> Result<(), YaooError> {
 
     if let Ok(stream) = TcpStream::connect(connection_addr) {
         // able to connect to the main server
-        let _ = stream.set_write_timeout(Some(Duration::new(5, 0)));
-        let _ = stream.set_read_timeout(Some(Duration::new(5, 0)));
+        //let _ = stream.set_write_timeout(Some(Duration::new(5, 0)));
+        //let _ = stream.set_read_timeout(Some(Duration::new(5, 0)));
 
         let success: bool = match write_to_stream(&stream, &req, res.clone()) {
             Ok(_) => true,
@@ -224,11 +220,18 @@ fn main() -> Result<(), YaooError> {
 
 fn write_to_stream(mut stream: &TcpStream, req: &Request, set: Settings) -> Result<(), YaooError> {
     let request_str = serde_json::to_string(&req)?;
+    dbg!(&request_str);
     let data = request_str.as_bytes();
-    let stream_result = stream.write(&data);
+    let data_size = (data.len() as u32).to_be_bytes();
 
-    match &stream_result {
-        Ok(_) => {}
+    stream.write_all(&data_size)?;
+    stream.write_all(&data)?;
+    let flush_result = stream.flush();
+
+    match flush_result {
+        Ok(_) => {
+            println!("SUCCESS: Wrote {} to stream.", req.info);
+        }
         Err(e) => {
             println!(
                 "ERROR: Could not write to stream! See: {}.\nUsing local save fallback.",
