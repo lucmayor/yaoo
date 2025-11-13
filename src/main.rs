@@ -19,8 +19,7 @@ struct Settings {
 #[command(version, about, long_about = None)]
 struct Args {
     /// user comment
-    #[arg(short, long)]
-    comment: String,
+    comment: Vec<String>,
 
     /// task flag
     #[arg(short, long)]
@@ -131,6 +130,12 @@ fn main() -> Result<(), YaooError> {
 
     let timestamp: i64 = chrono::Local::now().timestamp();
 
+    let mut input = String::new();
+    let _ = cli
+        .comment
+        .iter()
+        .for_each(|f| input.push_str(&(f.to_owned() + " ")));
+
     let req: Request = Request {
         r#type: {
             if cli.task {
@@ -141,7 +146,7 @@ fn main() -> Result<(), YaooError> {
                 Type::Comment
             }
         },
-        info: cli.comment,
+        info: input.trim().to_owned(),
         timestamp,
         tags: cli.tags,
     };
@@ -240,11 +245,11 @@ fn write_to_stream(mut stream: &TcpStream, req: &Request, set: Settings) -> Resu
 fn local_save(req: &Request, set: Settings) -> Result<(), YaooError> {
     // failed to connect; cache locally. processes per run
 
-    let inactive_loc = if set.inactive_file_loc.ends_with("/") {
+    // save in same location
+    let inactive_loc = if set.inactive_file_loc.ends_with("/") || set.inactive_file_loc == "" {
         set.inactive_file_loc + "cached.txt"
     } else {
-        // TODO: Change this back once you're chillinq
-        set.inactive_file_loc + "cached.txt"
+        set.inactive_file_loc + "/cached.txt"
     };
 
     let mut file = File::options()
