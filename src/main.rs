@@ -5,7 +5,9 @@ use std::fs::File;
 use std::io::{self, BufReader, prelude::*};
 use std::net::TcpStream;
 use std::num::ParseIntError;
+use std::ptr::read;
 use std::str::FromStr;
+use std::string::FromUtf8Error;
 use std::time::Duration;
 use thiserror::Error;
 
@@ -97,6 +99,8 @@ impl FromStr for Type {
 
 #[derive(Error, Debug)]
 enum YaooError {
+    #[error("Conversion error")]
+    FromUTF8(#[from] FromUtf8Error),
     #[error("Parse Int Error")]
     ParseInt(#[from] ParseIntError),
     #[error("IO error")]
@@ -196,7 +200,7 @@ fn main() -> Result<(), YaooError> {
             }
         } else {
             if !success {
-                println!("ERROR: Failed to write initially; Skipping cached run.");
+                println!("ERROR: Failed to write initially; skipping attempts to do cached run");
             }
         }
     } else {
@@ -210,12 +214,11 @@ fn main() -> Result<(), YaooError> {
 
 fn write_to_stream(mut stream: &TcpStream, req: &Request, set: Settings) -> Result<(), YaooError> {
     let request_str = serde_json::to_string(&req)?;
-    dbg!(&request_str);
     let data = request_str.as_bytes();
     let data_size = (data.len() as u32).to_be_bytes();
 
-    stream.write_all(&data_size)?;
-    stream.write_all(&data)?;
+    let _db_stream = stream.write_all(&data_size);
+    let _data_stream = stream.write_all(&data);
     let flush_result = stream.flush();
 
     match flush_result {
@@ -232,9 +235,15 @@ fn write_to_stream(mut stream: &TcpStream, req: &Request, set: Settings) -> Resu
     }
 
     // readback from stream
-    let mut read_buffer = String::new();
-    stream.read_to_string(&mut read_buffer)?;
-    let response: Value = serde_json::from_str(&read_buffer)?;
+    let mut len_buf = [0u8; 4];
+    stream.read_exact(&mut len_buf)?;
+    let len: u32 = u32::from_be_bytes(len_buf);
+
+    let mut read_buffer: Vec<u8> = vec![0u8; len as usize];
+    stream.read_exact(&mut read_buffer)?;
+    let res = String::from_utf8(read_buffer)?;
+    let response: Value = serde_json::from_str(&res)?;
+
     if response["status"] == 200 {
         Ok(())
     } else {
